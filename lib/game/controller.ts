@@ -32,7 +32,7 @@ export function mountGame(root: HTMLElement): () => void {
   let lastScore = -1;
   let lastStatus = '';
 
-  const read = () => ({ status: engine.status, time: engine.time, phase: engine.phase, position: { x: engine.x, y: engine.y }, lane: engine.lane, score: engine.score, held: input.snapshot, failure: engine.failure, upcoming: engine.gates.filter(gate => gate.id >= engine.score).slice(0, 4).map(gate => ({ direction: gate.direction === -1 ? 'left' : 'right', entryTime: gate.entry, exitTime: gate.exit, from: gate.from + 1, to: gate.to + 1 })) });
+  const read = () => ({ status: engine.status, time: engine.time, phase: engine.phase, position: { x: engine.x, y: engine.y }, lane: engine.lane, score: engine.score, held: input.snapshot, failure: engine.failure, upcoming: engine.gates.filter(gate => gate.id >= engine.score).slice(0, 4).map(gate => ({ kind: gate.kind, hold: gate.kind === 'pane' ? 'both' : gate.direction === -1 ? 'left' : 'right', entryTime: gate.entry, exitTime: gate.exit, from: gate.from + 1, to: gate.to + 1 })) });
 
   function paintUI(): void {
     const state = resumeAt !== null ? 'resuming' : engine.status;
@@ -44,11 +44,13 @@ export function mountGame(root: HTMLElement): () => void {
     pauseButton.hidden = state !== 'running' && state !== 'resuming';
     if (state === 'gameover') {
       title.textContent = 'OFF TRACK';
-      eyebrow.textContent = `${engine.score} ${engine.score === 1 ? 'TURN' : 'TURNS'} COMPLETED`;
+      eyebrow.textContent = `${engine.score} ${engine.score === 1 ? 'GATE' : 'GATES'} CLEARED`;
       const direction = engine.gate.direction === -1 ? 'left' : 'right';
-      instructions.textContent = engine.failure === 'both' ? 'One direction at a time. You were holding both.' : engine.failure === 'missing' ? `Hold ${direction} before the barrier arrives.` : `That barrier needed a ${direction} hold.`;
+      instructions.textContent = engine.gate.kind === 'pane'
+        ? (engine.failure === 'missing' ? 'Hold both directions to buzz through a pane.' : 'One direction bounces off a pane. Hold both to buzz through.')
+        : engine.failure === 'both' ? 'Buzzing crashes into a deflector. Hold one direction.' : engine.failure === 'missing' ? `Hold ${direction} before the deflector arrives.` : `That deflector needed a ${direction} hold.`;
       startButton.textContent = 'Try again ↗';
-      status.textContent = `Run ended. ${engine.score} turns. ${instructions.textContent}`;
+      status.textContent = `Run ended. ${engine.score} gates. ${instructions.textContent}`;
       startButton.focus({ preventScroll: true });
     } else if (state === 'paused') {
       title.textContent = 'PAUSED';
@@ -57,7 +59,7 @@ export function mountGame(root: HTMLElement): () => void {
       startButton.textContent = 'Resume ↗';
       status.textContent = 'Game paused.';
       startButton.focus({ preventScroll: true });
-    } else if (state === 'running') status.textContent = 'Run started. Hold the direction of the next barrier.';
+    } else if (state === 'running') status.textContent = 'Run started. Hold one direction for a deflector, both for a pane.';
   }
 
   function stopInput(): void { input.clear(performance.now()); mouseActive = false; touches.clear(); }
@@ -93,7 +95,7 @@ export function mountGame(root: HTMLElement): () => void {
     await audio.unlock();
     if (signal.aborted || !starting) return;
     const now = performance.now();
-    resumeAt = now + 1000; epoch = resumeAt - engine.time * 1000; lastFrame = now;
+    resumeAt = now + 2 * BEAT * 1000; epoch = resumeAt - engine.time * 1000; lastFrame = now;
     audio.bind(engine.time, 1); audio.countIn();
     starting = false; startButton.disabled = false;
     paintUI();
@@ -154,7 +156,7 @@ export function mountGame(root: HTMLElement): () => void {
     if ((engine.status === 'running' || resumeAt !== null) && gap > MAX_FRAME_GAP) pause();
     if (resumeAt !== null) {
       countIn.hidden = false;
-      countIn.textContent = String(Math.max(1, Math.ceil((resumeAt - now) / 500)));
+      countIn.textContent = String(Math.max(1, Math.ceil((resumeAt - now) / (BEAT * 1000))));
       if (now >= resumeAt) { engine.resume(); resumeAt = null; countIn.hidden = true; }
     }
     if (engine.status === 'running') {
@@ -166,6 +168,7 @@ export function mountGame(root: HTMLElement): () => void {
       countIn.hidden = engine.time >= LEAD_IN || engine.status !== 'running';
       if (!countIn.hidden) countIn.textContent = String(Math.max(1, 4 - Math.floor(engine.time / BEAT)));
     }
+    audio.sustain(input.snapshot, engine.status === 'running');
     paintUI(); renderer.draw(engine, input.snapshot);
     frame = requestAnimationFrame(tick);
   }

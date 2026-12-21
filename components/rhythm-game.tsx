@@ -6,19 +6,22 @@ export default function RhythmGame() {
   useEffect(() => { if (root.current) return mountGame(root.current); }, []);
   return (
     <main ref={root} className="game" aria-label="PIQPOQ rhythm runner">
-      <svg className="track" viewBox="0 0 600 900" aria-label="Five lanes with diagonal redirecting barriers" role="img">
-        <g data-lanes>{[100, 200, 300, 400, 500].map(x => <line key={x} className="lane" x1={x} x2={x} y1="0" y2="900" />)}</g>
+      <svg className="track" viewBox="0 0 600 900" aria-label="Five walled lanes with slanted deflectors and flat panes" role="img">
+        <g data-lanes fill="none">
+          {[50, 150, 250, 450, 550].map(x => <path key={x} className="lane-wall" d={`M${x} 0V900`} />)}
+          <path className="lane-wall" d="M350 0V295M350 395V900" />
+        </g>
         <g data-marks />
-        <g data-barriers stroke="#f05bdd" strokeWidth="3" fill="none">
-          <path d="M272 373 L328 317 M372 373 L428 317" />
-          <path d="M305 345 H395" strokeWidth="1" opacity=".2" />
+        <g data-gates stroke="#f05bdd" strokeWidth="3" strokeLinecap="round" fill="none">
+          <path d="M250 395 L350 295 M350 395 L450 295" />
+          <path d="M300 345 H400" strokeWidth="1" opacity=".2" />
         </g>
         <g data-trail />
         <g data-impact />
-        <g data-player transform="translate(300 675)"><path d="M0 -13 L9 10 L0 6 L-9 10 Z" fill="#b6f8ff" /></g>
+        <g data-player transform="translate(300 675)"><path d="M0 -19.5 L13.5 15 L0 9 L-13.5 15 Z" fill="#b6f8ff" /></g>
       </svg>
       <header className="hud">
-        <div className="score"><span>TURNS</span><output data-score aria-label="Completed turns">00</output></div>
+        <div className="score"><span>GATES</span><output data-score aria-label="Gates cleared">00</output></div>
         <div className="hud-actions">
           <button className="icon-button" data-mute aria-label="Mute sound" aria-pressed="false" title="Mute sound">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4Z M15 8q5 4 0 8 M18 5q8 7 0 14" /><path data-mute-line d="M3 3 21 21" visibility="hidden" /></svg>
@@ -29,9 +32,9 @@ export default function RhythmGame() {
         </div>
       </header>
       <section className="overlay" data-overlay aria-labelledby="game-title">
-        <p className="eyebrow" data-eyebrow>120 BPM · FIVE LANES</p>
+        <p className="eyebrow" data-eyebrow>140 BPM · FIVE LANES</p>
         <h1 id="game-title" data-title>PIQPOQ</h1>
-        <p className="instructions" data-instructions>Hold the turn. Let the barrier redirect you.<br />One wrong direction ends the run.</p>
+        <p className="instructions" data-instructions>Hold a direction into each slanted deflector.<br />Hold both to buzz through flat panes.</p>
         <button className="start-button" data-start>Start run <span aria-hidden="true">↗</span></button>
         <span className="key-hint">Arrow keys · mouse buttons · touch halves</span>
       </section>
@@ -41,7 +44,7 @@ export default function RhythmGame() {
         <div className="input-hint" data-right><span>HOLD RIGHT</span><b>→</b></div>
       </div>
       <p className="audio-notice" data-audio-notice hidden />
-      <p className="sr-only">Hold the left or right arrow key, mouse button, or half of the touchscreen. Hold exactly one direction when you reach a barrier. Press Escape to pause.</p>
+      <p className="sr-only">Hold the left or right arrow key, mouse button, or half of the touchscreen. Hold exactly one direction when you reach a slanted deflector, and both directions to break through a flat pane. Press Escape to pause.</p>
       <p className="sr-only" role="status" data-status />
     </main>
   );

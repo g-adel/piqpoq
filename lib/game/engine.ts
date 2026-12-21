@@ -1,16 +1,27 @@
 import type { Held } from './input.ts';
+import { RhythmPattern, STEPS_PER_BEAT } from './rhythm.ts';
 
-export const BEAT = 0.5;
+export const BPM = 140;
+export const BEAT = 60 / BPM;
+export const STEP = BEAT / STEPS_PER_BEAT;
 export const LANE = 100;
-export const SPEED = 400;
-export const TRANSFER = LANE / SPEED;
+/** Lateral travel takes exactly one step (half a beat), so exits land on the grid too. */
+export const TRANSFER = STEP;
+export const SPEED = LANE / TRANSFER;
 export const LEAD_IN = 4 * BEAT;
 export const MAX_FRAME_GAP = 0.25;
 export type Direction = -1 | 1;
+/** Deflectors are slanted and turn you one lane over; panes are flat and break when you buzz (hold both). */
+export type GateKind = 'deflector' | 'pane';
 export type GameStatus = 'ready' | 'running' | 'paused' | 'gameover';
-export type Gate = Readonly<{ id: number; from: number; to: number; direction: Direction; y: number; entry: number; exit: number }>;
-export type GameEvent = Readonly<{ type: 'entry' | 'exit' | 'failure'; time: number; x: number; y: number; direction: Direction }>;
-export const intervalBeats = (completed: number): number => Math.max(1, 4 - Math.floor(completed / 16) * 0.5);
+/**
+ * `step` is the entry's eighth-note grid position, counted from the first bar after the lead-in.
+ * A pane has direction 0, stays in its lane (to === from), and exits the instant it is entered.
+ */
+export type Gate = Readonly<{ id: number; step: number; kind: GateKind; from: number; to: number; direction: Direction | 0; y: number; entry: number; exit: number }>;
+export type GameEvent = Readonly<{ type: 'entry' | 'exit' | 'break' | 'failure'; time: number; x: number; y: number; direction: Direction | 0 }>;
+/** Holding both directions at once. */
+export const isBuzzing = (held: Held): boolean => held.left && held.right;
 
 function randomSource(seed: number): () => number {
   let value = seed >>> 0;
@@ -34,9 +45,11 @@ export class RhythmEngine {
   gates: Gate[] = [];
   failure: 'missing' | 'wrong' | 'both' | null = null;
   private random: () => number;
+  private rhythm: RhythmPattern;
 
   constructor(seed = 1) {
     this.random = randomSource(seed);
+    this.rhythm = new RhythmPattern(this.random);
     this.fillGates();
   }
 
@@ -50,12 +63,21 @@ export class RhythmEngine {
       const previous = this.gates.at(-1);
       const id = previous ? previous.id + 1 : 0;
       const from = previous ? previous.to : 2;
-      const direction: Direction = from === 0 ? 1 : from === 4 ? -1 : this.random() < 0.5 ? -1 : 1;
-      const gap = intervalBeats(id) * BEAT;
-      const entry = previous ? previous.entry + gap : LEAD_IN;
-      const y = previous ? previous.y + SPEED * (gap - TRANSFER) : SPEED * LEAD_IN;
-      this.gates.push(Object.freeze({ id, from, to: from + direction, direction, y, entry, exit: entry + TRANSFER }));
+      const { step, voice } = this.rhythm.next();
+      const kind: GateKind = voice === 'snare' ? 'pane' : 'deflector';
+      const direction: Direction | 0 = kind === 'pane' ? 0 : from === 0 ? 1 : from === 4 ? -1 : this.random() < 0.5 ? -1 : 1;
+      const entry = LEAD_IN + step * STEP;
+      // Forward travel only happens between one gate's exit and the next entry.
+      const y = previous ? previous.y + SPEED * (entry - previous.exit) : SPEED * LEAD_IN;
+      const exit = kind === 'pane' ? entry : entry + TRANSFER;
+      this.gates.push(Object.freeze({ id, step, kind, from, to: from + direction, direction, y, entry, exit }));
     }
+  }
+
+  private clearGate(): void {
+    this.score++;
+    this.gates = this.gates.filter(item => item.id >= this.score - 3);
+    this.fillGates();
   }
 
   start(): void { if (this.status === 'ready') this.status = 'running'; }
@@ -82,23 +104,29 @@ export class RhythmEngine {
       if (this.phase === 'forward') {
         this.x = gate.from * LANE;
         const held = readHeld(collision);
-        const correct = gate.direction === -1 ? held.left && !held.right : held.right && !held.left;
+        const buzzing = isBuzzing(held);
+        const correct = gate.kind === 'pane' ? buzzing
+          : gate.direction === -1 ? held.left && !held.right : held.right && !held.left;
         if (!correct) {
-          this.failure = held.left && held.right ? 'both' : !held.left && !held.right ? 'missing' : 'wrong';
+          this.failure = buzzing ? 'both' : !held.left && !held.right ? 'missing' : 'wrong';
           this.status = 'gameover';
           events.push({ type: 'failure', time: collision, x: this.x, y: this.y, direction: gate.direction });
           break;
         }
-        this.phase = 'lateral';
-        events.push({ type: 'entry', time: collision, x: this.x, y: this.y, direction: gate.direction });
+        if (gate.kind === 'pane') {
+          // Buzzing breaks straight through: no turn, the run carries on forward.
+          events.push({ type: 'break', time: collision, x: this.x, y: this.y, direction: 0 });
+          this.clearGate();
+        } else {
+          this.phase = 'lateral';
+          events.push({ type: 'entry', time: collision, x: this.x, y: this.y, direction: gate.direction });
+        }
       } else {
         this.x = gate.to * LANE;
         this.lane = gate.to;
         this.phase = 'forward';
-        this.score++;
         events.push({ type: 'exit', time: collision, x: this.x, y: this.y, direction: gate.direction });
-        this.gates = this.gates.filter(item => item.id >= this.score - 3);
-        this.fillGates();
+        this.clearGate();
       }
       if (this.time >= target - 1e-9) break;
     }
