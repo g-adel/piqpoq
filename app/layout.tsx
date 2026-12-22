@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   description: 'Five lanes. Two reflections. Hold the direction and find your rhythm.',
   icons: { icon: '/icon.svg' },
 };
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#08080d' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#000000' };
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return <html lang="en" className="dark"><body>{children}</body></html>;
 }

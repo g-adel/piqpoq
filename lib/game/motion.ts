@@ -1,4 +1,4 @@
-import { BPM, isBuzzing, LANE, SPEED, TRANSFER, type Gate, type GameEvent, type RhythmEngine } from './engine.ts';
+import { BEAT, BPM, isBuzzing, LANE, SPEED, TRANSFER, type Gate, type GameEvent, type RhythmEngine } from './engine.ts';
 import type { Held } from './input.ts';
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
@@ -18,7 +18,7 @@ export const SQUISH_WIDEN = 0.22;
 export const BUZZ_AMPLITUDE = 14;
 export const BUZZ_RATE = (BPM / 60) * 8;
 /** Distance from the arrow's centre to its tip, for presentation only. */
-export const ARROW_TIP = 19.5;
+export const ARROW_TIP = 24;
 
 /**
  * Pure presentation sampling: it never advances or writes to the run.
@@ -103,4 +103,82 @@ export function paneFace() {
 /** The gap a turn opens in the wall it crosses, in world units (y up): exactly one lane tall. */
 export function wallOpening(gate: Gate) {
   return { wall: Math.min(gate.from, gate.to) + 1, bottom: gate.y - LANE / 2, top: gate.y + LANE / 2 };
+}
+
+/** Zoom punch of each contact, as a fraction of the view. */
+export const PUNCH = { entry: 0.028, exit: 0.014, break: 0.045, section: 0.07 } as const;
+/** Degrees the camera banks into a turn at full intensity. */
+export const BANK = 0.8;
+
+/** 1 on the beat (0.55 on beats 2 to 4), falling away before the next one. */
+export function beatPulse(time: number): number {
+  const beat = Math.max(0, time) / BEAT;
+  const index = Math.floor(beat + 1e-6);
+  return (index % 4 === 0 ? 1 : 0.55) * Math.exp(-Math.max(0, beat - index) * BEAT / 0.1);
+}
+
+/**
+ * Camera zoom and bank (degrees, positive to the right), sampled from run time like
+ * `sampleMotion`. The view eases out a little before each gate and punches in on
+ * contact. `intensity` (0 to 1) deepens both as sections climb.
+ */
+export function sampleCamera(engine: RhythmEngine, reduced = false, intensity = 0, sinceSection = Infinity) {
+  if (reduced) return { zoom: 1, bank: 0 };
+  const drive = 0.65 + 0.35 * intensity;
+  let zoom = 0.006 * beatPulse(engine.time);
+  let bank = 0;
+  const punch = (amount: number, age: number, decay: number) => age < 0 ? 0 : amount * Math.exp(-age / decay);
+  const response = (age: number) => age < 0 ? 0 : -Math.expm1(-age / 0.07);
+  for (const gate of engine.gates) {
+    const entered = gate.id < engine.score || (gate.id === engine.score && engine.phase === 'lateral');
+    if (!entered) continue;
+    const entryAge = engine.time - gate.entry;
+    const exitAge = engine.time - gate.exit;
+    if (gate.kind === 'pane') { zoom += punch(PUNCH.break, entryAge, 0.11); continue; }
+    zoom += punch(PUNCH.entry, entryAge, 0.08) + punch(PUNCH.exit, exitAge, 0.07);
+    bank += gate.direction * BANK * (response(entryAge) - response(exitAge));
+  }
+  if (engine.phase === 'forward' && engine.status !== 'ready') zoom -= 0.012 * ease(clamp(1 - (engine.gate.entry - engine.time) / 0.22));
+  if (sinceSection >= 0) zoom += PUNCH.section * Math.exp(-sinceSection / 0.22);
+  return { zoom: 1 + zoom * drive, bank: bank * drive };
+}
+
+/** From a lane's centre line to each of its rails. Every lane has its own pair, with a dark gutter between neighbours. */
+export const RAIL = 44;
+/**
+ * A lane's half width on a side that a turn opens, `off` from the turn's centre line. Openings
+ * are cut along the deflectors' own diagonals, which cross the gutter: at one end the lane's
+ * rail stops short of the cut (`far` false), at the other it is reached by it (`far` true).
+ */
+export function laneHalf(off: number, far: boolean): number {
+  return off <= RAIL ? LANE / 2 : far ? Math.max(RAIL, LANE - off) : RAIL;
+}
+export type Strike = Readonly<{ x: number; y: number; weight: number; age: number }>;
+/** How much of a strike in one lane reaches another, by how many lanes apart they are. */
+export const reachAcross = (lanes: number): number => 0.3 ** Math.abs(lanes);
+/** Furthest a rail can be plucked sideways, in world units. */
+export const PLUCK = 6.5;
+/** A strike plucks its lane's rails outwards: a short wave runs both ways along them. -1 to 1 before PLUCK is applied. */
+export function railPluck(y: number, { y: from, weight, age }: Strike): number {
+  if (age < 0 || age > 0.7) return 0;
+  const front = Math.abs(Math.abs(y - from) - 900 * age) / 75;
+  return Math.max(-1, Math.min(1, weight * Math.exp(-age / 0.17 - front * front) * Math.cos(2 * Math.PI * 9 * age)));
+}
+/** Light a strike sends along the rails, 0 to 1: a bright front running both ways, fading as it goes. */
+export function railGlow(y: number, { y: from, weight, age }: Strike): number {
+  if (age < 0 || age > 0.7) return 0;
+  const front = Math.abs(Math.abs(y - from) - 900 * age) / 85;
+  return Math.min(1, weight * Math.exp(-age / 0.2 - front * front));
+}
+/** The standing wave every rail carries, like a string left ringing. -1 to 1. */
+export const hum = (y: number, clock: number): number => Math.sin(y / 23) * Math.cos(2 * Math.PI * 13 * clock);
+
+/**
+ * A string struck at its middle, `along` it from 0 to 1: a taut bend at contact, then
+ * the string's own harmonics ringing down. 1 at the middle at contact, 0 at both ends always.
+ */
+export function stringBend(along: number, age: number): number {
+  if (age < 0 || age > 0.9) return 0;
+  const harmonic = (n: number, size: number) => size * Math.sin(n * Math.PI * along) * Math.cos(2 * Math.PI * 10.5 * n * age) * Math.exp(-age * n / 0.2);
+  return (harmonic(1, 0.81) - harmonic(3, 0.09) + harmonic(5, 0.032)) / 0.932;
 }
